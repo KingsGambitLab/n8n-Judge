@@ -119,6 +119,10 @@ model User {
   passwordHash String
   role         Role      @default(LEARNER)
   // Interim email/password auth is a throwaway before "Login with Scaler" SSO.
+  // Minted by /try rather than signed up, one row per visitor: a shared guest
+  // account would put two visitors inside one attempt. Never authenticable
+  // through the password provider, which is why `passwordHash` holds no hash.
+  isGuest      Boolean   @default(false)
   batch        Batch?    @relation(fields: [batchId], references: [id])
   batchId      String?
   createdAt    DateTime  @default(now())
@@ -127,6 +131,7 @@ model User {
   tours        Tour[]
 
   @@index([batchId])
+  @@index([isGuest])
 }
 
 // ---------------------------------------------------------------------------

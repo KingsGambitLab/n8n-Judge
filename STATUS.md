@@ -3,7 +3,7 @@
 **The single source of truth for what's built and what's next.** Update this file as work
 lands — don't start a new handoff doc.
 
-Last updated: 2026-08-13 · Branch: `sudhanva/faster-case-authoring`
+Last updated: 2026-09-15 · Branch: `main`
 
 ---
 
@@ -12,7 +12,8 @@ Last updated: 2026-08-13 · Branch: `sudhanva/faster-case-authoring`
 The frontend-only Vite prototype has been ported into a Next.js full-stack monorepo.
 **M0, M1 and M2 are complete. M4 (admin analytics) landed early. M1.5 is the current
 workstream and M3 is half done** — grading is real and server-authoritative, but it runs
-inside the web request rather than a worker, and ratings are not built.
+inside the web request rather than a worker. Ratings are built and are now collected in
+the grading loader rather than on the Result screen.
 
 Milestones have been completed out of order. What is actually true, per milestone:
 
@@ -27,7 +28,7 @@ Milestones have been completed out of order. What is actually true, per mileston
 | **M5 authoring** | ⚠️ mostly done — the CLI pipeline (`problem:new/check/draft`) plus the **agent pipeline** (`/author-case`, see below); no admin editor |
 | M6 voice · M7 SQS | M6 largely done in practice (see Voice); M7 not started |
 
-Verified 2026-08-06: **722/722 unit tests**, both typecheck halves, the production build,
+Verified 2026-09-15: **1004/1004 unit tests** (58 files). Verified 2026-08-06, and not re-run since: both typecheck halves, the production build,
 and the full-screen smoke journey, including the `resume` check.
 
 ---
@@ -272,9 +273,12 @@ the session's own `TraceEvent` rows through `attemptsFromTrace()` → `scoreSess
 the score before calling Claude (one upserted `GradingReport` per session), and degrades to
 score-only when there is no API key.
 
-**Done (2026-08-13): ratings.** The Result screen asks "How was your experience?" in the first
-fold — five stars plus a comment whose prompt follows the band — ported from the for-emergent
-simulator, restyled to this design system. `POST /api/sessions/[id]/rating` upserts one `Rating`
+**Done (2026-08-13): ratings.** Five stars plus a comment — ported from the for-emergent
+simulator, restyled to this design system. It was asked for in the Result screen's first fold;
+since then the question moved into the **grading loader**, which is held open ten seconds (plus
+up to ten more for someone mid-sentence) to give it a window, because learners were not
+answering once they already had their marks. The Result screen asks only those who did not
+answer during the wait, decided once as the loader closes. `POST /api/sessions/[id]/rating` upserts one `Rating`
 row per attempt after checking the session belongs to the caller; the challenge and the learner
 are read off the session row, never from the request.
 

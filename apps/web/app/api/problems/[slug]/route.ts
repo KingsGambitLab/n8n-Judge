@@ -1,4 +1,6 @@
 import { prisma } from '@judge/db';
+import { auth } from '../../../../auth';
+import { guestMayOpen } from '../../../../src/lib/guest';
 import { toPublicProblem } from '@judge/problem-schema';
 import { voiceScriptFor } from '@judge/voice-scripts';
 
@@ -12,6 +14,14 @@ export async function GET(_req: Request, ctx: { params: Promise<{ slug: string }
   const { slug } = await ctx.params;
 
   try {
+    // Same answer a guest gets for a case that does not exist, because as far as
+    // that link is concerned it does not. The journey already knows what to do
+    // with a slug the catalogue does not hold: back to Home, param stripped.
+    const caller = await auth();
+    if (!guestMayOpen(slug, caller?.user?.isGuest)) {
+      return Response.json({ error: 'not_found' }, { status: 404 });
+    }
+
     const problem = await prisma.problem.findUnique({
       where: { slug },
       include: {

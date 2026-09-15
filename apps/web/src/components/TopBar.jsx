@@ -103,7 +103,11 @@ function UserMenu() {
       // Hard navigation, not client-side routing: the session cookie just
       // cleared and every screen in this SPA assumes a signed-in user, so a
       // full reload is the simplest way to guarantee no stale state lingers.
-      window.location.href = '/login';
+      //
+      // A guest goes back to the link they arrived through, not to a login form
+      // they have no account for. /try mints a fresh guest, so signing out and
+      // starting again is one click rather than a dead end.
+      window.location.href = user?.isGuest ? '/try' : '/login';
     }
   }
 

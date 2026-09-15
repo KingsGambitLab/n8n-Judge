@@ -324,6 +324,7 @@ for (const p of PROBLEMS) {
 
 await runAll(jobs);
 await resumeCheck();
+await guestCheck();
 await browser.close();
 
 /**
@@ -607,6 +608,108 @@ async function resumeCheck() {
     for (const e of errs) console.log(`    ${e}`);
   } else {
     console.log(`✓ resume (${problem.id})`);
+  }
+}
+
+/**
+ * Guest mode: the /try link an interviewer is given.
+ *
+ * Stateful and deliberately SIGNED OUT, so it runs on its own in a fresh context —
+ * every other check shares one signed-in context, which would hide the only thing
+ * this tests: that someone with no account gets in at all.
+ *
+ * Skipped, not failed, when the server has FEATURE_GUEST off. A cohort deployment
+ * is supposed to 404 there, and a check that goes red on correct behaviour gets
+ * ignored.
+ */
+async function guestCheck() {
+  const fresh = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await fresh.newPage();
+  const errs = [];
+
+  const landing = await page.goto(`${base}/try`, { waitUntil: 'domcontentloaded', timeout: 60000 }).catch(() => null);
+  if (landing && landing.status() === 404) {
+    console.log('– guest (FEATURE_GUEST is off on this server)');
+    await fresh.close();
+    return;
+  }
+
+  // /try signs in and forwards. Wait on the destination rather than a delay: the
+  // round trip mints a database row, which is slower than a navigation.
+  try {
+    await page.waitForURL(/\?problem=email-triage/, { timeout: 30000 });
+  } catch {
+    errs.push(`/try did not reach the challenge — stopped at ${page.url()}`);
+  }
+
+  // The journey opens on Iris's narrated beats, the same as entering from a card.
+  for (let beat = 0; beat < 2; beat += 1) {
+    const cont = page.getByRole('button', { name: /continue|dissect/i }).first();
+    try {
+      await cont.waitFor({ state: 'visible', timeout: 10000 });
+    } catch {
+      break;
+    }
+    await cont.click().catch(() => {});
+  }
+  try {
+    await page.getByText(/question 1 of \d+/i).first().waitFor({ state: 'visible', timeout: 15000 });
+  } catch {
+    errs.push('a guest never reached the Understand quiz');
+  }
+
+  // Identity is display-only, and this is the thing a visitor actually sees.
+  // Every fetch here is wrapped: a request that fails is a finding to report, not
+  // a reason to take the whole suite down after every other check has passed.
+  const who = await page
+    .evaluate(async () => (await (await fetch('/api/auth/session')).json())?.user ?? null)
+    .catch((e) => {
+      errs.push(`could not read the guest session: ${e.message.split('\n')[0]}`);
+      return null;
+    });
+  if (!who?.isGuest) errs.push('the /try session is not marked as a guest');
+  if (who?.email !== 'guest@gmail.com') errs.push(`a guest is shown "${who?.email}" rather than the display address`);
+
+  // One case, enforced on the server — the catalogue, the problem and the attempt.
+  const seen = await page
+    .evaluate(async () => {
+      const list = await (await fetch('/api/problems')).json();
+      const other = await fetch('/api/problems/ops-request-desk');
+      const attempt = await fetch('/api/sessions', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ slug: 'ops-request-desk' }),
+      });
+      return {
+        slugs: (list?.problems ?? []).map((p) => p.slug),
+        otherStatus: other.status,
+        attemptStatus: attempt.status,
+      };
+    })
+    .catch((e) => {
+      errs.push(`could not check what a guest may open: ${e.message.split('\n')[0]}`);
+      return null;
+    });
+  if (seen) {
+    if (seen.slugs.join() !== 'email-triage') {
+      errs.push(`a guest was offered ${seen.slugs.length} case(s): ${seen.slugs.join(', ')}`);
+    }
+    if (seen.otherStatus !== 404) errs.push(`another case answered a guest with ${seen.otherStatus}, not 404`);
+    if (seen.attemptStatus !== 404) {
+      errs.push(`a guest could open an attempt on another case (${seen.attemptStatus}) — the catalogue is not the gate`);
+    }
+  }
+
+  if (out) await page.screenshot({ path: `${out}/guest.png` }).catch(() => {});
+  await page.close();
+  await fresh.close();
+
+  if (errs.length) {
+    failures.push({ name: 'guest', url: `${base}/try`, errs });
+    console.log('✗ guest');
+    for (const e of errs) console.log(`    ${e}`);
+  } else {
+    console.log('✓ guest');
   }
 }
 

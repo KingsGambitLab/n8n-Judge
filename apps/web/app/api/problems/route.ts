@@ -1,4 +1,6 @@
 import { prisma } from '@judge/db';
+import { auth } from '../../../auth';
+import { GUEST_PROBLEM_SLUG } from '../../../src/lib/guest';
 
 // The challenge list. Serves only PUBLISHED versions, so an in-progress draft
 // never leaks to a learner. Once auth lands (M1 step 2) this filters by the
@@ -9,8 +11,18 @@ export const dynamic = 'force-dynamic';
 
 export async function GET() {
   try {
+    // A guest sees the one case their link is for. Doing it here rather than in
+    // the UI is what keeps guest mode out of the components: Home renders one
+    // card because the list holds one item, and the Result screen offers no
+    // "next challenge" because there is no next one to name.
+    const caller = await auth();
+    const isGuest = Boolean(caller?.user?.isGuest);
+
     const problems = await prisma.problem.findMany({
-      where: { currentPublishedVersionId: { not: null } },
+      where: {
+        currentPublishedVersionId: { not: null },
+        ...(isGuest ? { slug: GUEST_PROBLEM_SLUG } : {}),
+      },
       orderBy: { createdAt: 'asc' },
       include: {
         versions: { where: { status: 'PUBLISHED' }, orderBy: { version: 'desc' }, take: 1 },

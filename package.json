@@ -22,6 +22,7 @@
     "db:studio": "prisma studio --schema packages/db/prisma/schema.prisma",
     "db:seed": "node --env-file=.env packages/db/seed.mjs",
     "db:seed:rubric": "node packages/db/seed-rubric.mjs",
+    "db:guests:clear": "node packages/db/clear-guests.mjs",
     "typecheck:packages": "tsc -p tsconfig.json --noEmit",
     "typecheck:web": "tsc -p apps/web/tsconfig.json --noEmit",
     "db:seed:demo": "node --env-file=.env packages/db/seed-demo.mjs",

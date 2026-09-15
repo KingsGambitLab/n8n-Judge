@@ -2,6 +2,7 @@ import { auth } from '../../../auth';
 import { prisma } from '@judge/db';
 import { getPublishedVersion, getVersionById } from '../../../src/server/problemVersions';
 import { resumePointFromTrace } from '../../../src/server/resumePoint';
+import { guestMayOpen } from '../../../src/lib/guest';
 
 // Start an attempt. Minimal on purpose — M2 grows this into full session
 // persistence and tracing; today it exists so that answer checking has
@@ -122,6 +123,12 @@ export async function POST(req: Request) {
     return Response.json({ error: 'bad_request' }, { status: 400 });
   }
   if (!body.slug) return Response.json({ error: 'slug_required' }, { status: 400 });
+  // The catalogue already hides every other case from a guest, but a button the
+  // browser does not render is not a gate: an attempt can be opened with one
+  // fetch, so the one case a guest link covers is decided here too.
+  if (!guestMayOpen(body.slug, session.user.isGuest)) {
+    return Response.json({ error: 'not_found' }, { status: 404 });
+  }
   if (body.restart !== undefined && typeof body.restart !== 'boolean') {
     return Response.json({ error: 'restart_must_be_boolean' }, { status: 400 });
   }

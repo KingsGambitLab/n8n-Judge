@@ -8,13 +8,14 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 what's next, and known issues. Keep it updated as work lands; do not start a new handoff
 doc. This file covers commands, architecture, conventions, and the things that will bite
 you. There is deliberately no root `README.md` — it drifted out of date behind this file
-and was deleted rather than maintained twice.
+and was deleted rather than maintained twice. Root `HANDOFF.md` is **authoring-only and
+partly superseded by its own header** — read STATUS first and treat HANDOFF as history.
 
 "n8n Judge" is a simulator that teaches non-technical Scaler learners to build AI-agent
 workflows in n8n **and grades them while they do it**. Per challenge the learner walks
 **Home → Understand → Build → Stress Testing → Result**.
 
-**Five cases ship**, in registry order (which *is* catalogue order — see
+**Six cases ship**, in registry order (which *is* catalogue order — see
 [packages/problems/index.js](packages/problems/index.js)):
 
 | Case | Why it exists |
@@ -24,6 +25,7 @@ workflows in n8n **and grades them while they do it**. Per challenge the learner
 | `trial-signup-desk` | Easiest (20 decisions), no AI step, no branching. |
 | `ops-request-desk` | Heaviest (31 decisions, seven nodes, three ways out); its AI step must produce fields a later node maps. |
 | `low-stock-morning-post` | 28 decisions, five nodes, **no AI step at all** — knowing when *not* to reach for a model, and the first case that reads a data source mid-flow. |
+| `weather-commute-ping` | Smallest (20 decisions, four nodes, `easy`, no AI step) and the second time a learner meets a schedule, so the familiar half is meant to feel familiar. The new part is a lookup table **with a hole in it**: the mapping covers the codes the brief lists, and the morning a code outside them arrives the message goes out with a gap and the run still passes green. |
 
 `lead-triage`, `meeting-notes` and `order-desk` were removed on 2026-07-31 so
 `packages/problems/_template/` could be extracted from one complete problem. They live in
@@ -108,6 +110,10 @@ the real engine, so the admin dashboard has consistent numbers before real cohor
 It **refuses to run against a non-local database** unless `ALLOW_REMOTE=1`; `-- --clear`
 removes them (they're marked by the `demo.judge.local` email domain).
 
+`npm run db:guests:clear` deletes guest accounts and everything hanging off them in FK
+order (`--dry-run`, `--older-than <days>`, `--yes`). Same `DATABASE_URL`-only rule as
+`db:seed:rubric` and `remove-problem.mjs`, for the same reason.
+
 Other db scripts: `db:down`, `db:migrate:dev` (new migration from schema changes),
 `db:generate`, `db:studio`.
 
@@ -116,11 +122,12 @@ below. `problem:check` is offline and safe to run on anything, including an unre
 draft.
 
 Authoring, as a pipeline: `case:spec-check`, `case:brief`, `case:audit`, `problem:blind`,
-`case:preflight`, `case:verify`, `case:run`, `case:cma` — the checks and run-state that
+`case:copy`, `case:preflight`, `case:verify`, `case:run`, `case:cma` — the checks and
+run-state that
 `/author-case` drives. See *The agent authoring pipeline* below; `case:verify` is the one
 to know, because it is how a stage's claim gets checked rather than believed.
 
-**The first four are the fast half, and all of them are offline.** Each replaced something
+**The first five are the fast half, and all of them are offline.** Each replaced something
 a run used to discover late or an agent used to improvise:
 
 | Command | Does | Replaces |
@@ -129,6 +136,7 @@ a run used to discover late or an agent used to improvise:
 | `case:brief -- <slug> <spec>` | Writes `.authoring-runs/brief-<slug>.md` — the ~ten nodes this case might use | Handing the author agent all 200 catalog types |
 | `case:audit -- <slug>` | The mechanical half of a case review, in under a second: blockers (a learner would be graded wrongly) vs notes (for the PR) | A 29-minute review round finding what a rule could decide |
 | `problem:blind -- <slug> [--out <file>]` | Emits exactly what a learner's browser gets (`toPublicProblem`), the input to a blind solve | Each reviewer hand-writing the same harness into `/tmp` — subtly wrong, reported as success |
+| `case:copy [-- <slug> --verbose]` | Counts every plain-language violation in the copy a learner reads | Six cases reaching review at 95 to 270 words of statement because nothing counted |
 
 Run `case:audit` **before** review is spawned, not after.
 
@@ -143,7 +151,7 @@ committed and served as a static file. It skips what already exists; `-- --force
 (`coverImage.prompt`) so art can be redrawn from the description that produced it; the
 shared *style* lives once in [scripts/generate-covers.mjs](scripts/generate-covers.mjs),
 because a row of cards has to look like one set. After drawing, set `coverImage.src` and
-re-seed. All five shipped cases have art; a null `src` is a normal state for a new one.
+re-seed. All six shipped cases have art; a null `src` is a normal state for a new one.
 
 `npm run voice:generate` renders Iris's narration **on this machine**,
 `npm run voice:sync` uploads it, and `npm run voice:verify` lists the bucket back to prove
@@ -158,14 +166,15 @@ Chrome via `playwright-core`; on macOS pass
 
 **Dev hash routes** (isolate one screen, all honor `?problem=<id>`, all matched with
 `startsWith` — equality silently dropped the `?problem=`): `#build`, `#run-story`,
-`#eval-demo`, `#report-demo`, `#run-demo`, `#playground`.
+`#eval-demo`, `#report-demo`, `#run-demo`, `#loader-demo`, `#playground`.
 
 `#build` and `#run-story` go through `BuildPreview`, which **does** create a real session
 via the shared `useSession` hook — deliberately. Without one, every check returns "could
 not verify" (the browser holds no answers), so `#build` could not verify a single field and
 every screenshot taken from it was of a broken grader. `#eval-demo`, `#report-demo` and
 `#run-demo` render a screen directly with no session, so grading there is unverified by
-design — see *Server-authoritative grading* below.
+design — see *Server-authoritative grading* below. `#loader-demo` creates a real session
+too, because the rating widget inside the loader has nowhere to write without one.
 
 ## Architecture
 
@@ -283,7 +292,8 @@ the procedure; the stages run as the five subagents in [.claude/agents/](.claude
   *before* the stages that spend money (cover render, voice render, S3 upload, PR).
   `npm run case:run` is the run-state. `-- --fake` rehearses the whole chain with no spend.
 - **Anything a rule can decide, decide before spawning an agent.** `case:spec-check`,
-  `case:brief`, `case:audit` and `problem:blind` (table in *Commands*) are the fast half, and
+  `case:brief`, `case:audit`, `problem:blind` and `case:copy` (table in *Commands*) are the
+  fast half, and
   the logic behind them is a package, not script-local: [packages/authoring/](packages/authoring/)
   (`specLint.ts` · `briefingPack.ts` · `audit.ts`), so the rules are importable and unit-tested
   rather than living in a reviewer's prompt.
@@ -422,9 +432,10 @@ reproducible, cheap to re-run when rubric weights change) and the **words** are 
 - The score is persisted **before** Claude is called, one `GradingReport` row per session,
   upserted not appended — reloading the Result screen would otherwise double-count that
   learner in every average.
-- No `ANTHROPIC_API_KEY` is a normal state: the route returns the score with
+- No LLM configured is a normal state: the route returns the score with
   `report: null, reason: 'llm_unconfigured'` and the screen omits the written sections. A
-  missing narrative must never cost a learner their score.
+  missing narrative must never cost a learner their score. Ask `llmConfigured()`, never
+  `process.env.ANTHROPIC_API_KEY` — see *The LLM provider* below.
 - Reaching the report marks the session `COMPLETED`, which is what stops "reuse the session
   in progress" from handing a learner their previous attempt forever.
 - Recorded decision keys and rubric item ids are **not** the same strings
@@ -433,6 +444,43 @@ reproducible, cheap to re-run when rubric weights change) and the **words** are 
 
 When adding a graded surface, route it through `/check` — do not reintroduce a local answer
 comparison.
+
+### Two more session routes — rating and the workflow download
+Both hang off a finished attempt and neither is part of grading.
+
+- **`POST /api/sessions/[id]/rating`** — 1 to 5 stars plus an optional comment, one row per
+  attempt, upserted. It is **not** a `TraceEvent`, so the rubric never replays it and it
+  cannot move a score — which is also why it takes **no** per-session advisory lock: it
+  writes its own table, not the `(sessionId, seq)` space `/check` and `/events` contend for.
+  A failure answers `ok: false` rather than an error the screen must handle; the client holds
+  a localStorage copy and treats the call as fire-and-forget, because a learner must never
+  see their report break because they rated it.
+- **`GET /api/sessions/[id]/workflow`** — the case's reference flow as a file that imports
+  into real n8n, **gated at 80** (`WORKFLOW_UNLOCK_SCORE`). The gate is here and not in the
+  UI because a button the browser decides to show is a suggestion, not a gate. The score is
+  **recomputed from this session's own `TraceEvent` rows** rather than read off
+  `GradingReport`: that row only exists once a `RubricVersion` is seeded, and a missing
+  rubric is a documented silent failure, so reading it would make the download quietly
+  unavailable on a working instance. The file is generated from the **pinned**
+  `ProblemVersion`, so a learner gets the flow for the content they were graded against.
+
+### The grading loader is where the rating is asked for
+[App.jsx](apps/web/src/App.jsx) holds the Result screen behind `GradingLoader` for
+`RATING_WINDOW_MS` (10s) **minimum**, plus at most `RATING_GRACE_MS` (10s) more for someone
+mid-sentence in the comment box — twenty seconds outside, and the score itself is usually
+back in well under one. The wait is not for the server: it is the window in which the
+rating question is on screen and answerable, because learners were not answering it on the
+Result screen — they have their marks by then. The cap is a cap, not a target: the hold was
+keyed on focus, and focus never ends by itself, so the loader could sit there as long as the
+tab was open. Nothing is lost when it expires, because the same widget holding the same words
+continues on the Result screen.
+
+One `useExperienceRating` hook backs both places, so a star clicked in the loader is still
+there on the report. Every write goes out immediately — a star click is a complete answer on
+its own and most learners never type a word; the comment updates the same row later, on Send
+or on blur. Whether the report asks at all is decided **once**, as the loader closes, so the
+question cannot appear under a learner who just answered it. `#loader-demo` renders this
+screen with a real session (see *Dev hash routes*).
 
 ### The trace pipeline (M2) — how anything gets recorded
 Everything the journey observes flows through one path, and the invariants are not
@@ -666,7 +714,7 @@ more than one `main` output), so a multi-output node is a router automatically.
 | `@judge/engine` | Pure, unit-tested `(studentGraph, problem)` logic: `validateGraph` (gates the Run), `simulateCase`/`simulateAll`, `scoreEval`, `grading`, `asWorkflow`/`inferBranches`, `hasConnection`, `branchReach` (does every branch reach a reply), and the **rubric** (`scoreSession`, `attemptsFromTrace`, `phaseBreakdown`, `scoreBand`, `problemComplexity`, `enumerateItems`) |
 | `@judge/workflow` | The canonical n8n workflow model (TS) + React Flow ⇄ n8n conversion |
 | `@judge/catalog` | `NODE_CATALOG` — node vocabulary, params, sample I/O |
-| `@judge/problems` | The five shipped cases (seven files each) + `_template/` + registry + tests (seed source). **Registry order is the catalogue order** |
+| `@judge/problems` | The six shipped cases (seven files each) + `_template/` + registry + tests (seed source). **Registry order is the catalogue order** |
 | `@judge/problem-schema` | zod `Problem` schema, `validateProblem()`, `toPublicProblem()`, `checkAnswer()`, `ruleList.ts` (rule/assignment lists) |
 | `@judge/authoring` | The authoring pipeline's *rules*, as importable tested code rather than prompt text: `specLint.ts` (lint a case spec), `briefingPack.ts` (the ~ten nodes one case needs), `audit.ts` (the mechanical half of a review). Consumed by `scripts/authoring/*` — never by the app |
 | `@judge/trace` | `TraceEvent` contract + `ingest.ts` — decision, screen/phase transition, ndv_open, graph_mutation, run_result, ask_ai_turn; `CLIENT_FORBIDDEN_TYPES` |
@@ -682,13 +730,53 @@ never inflates the first-try signal that Understanding is scored on.
 ### Auth
 Split across two files because middleware runs on the edge runtime and cannot load Prisma:
 [auth.config.ts](apps/web/auth.config.ts) is the edge-safe half (JWT session, callbacks,
-session claims `id`/`role`/`batchId`) and [auth.ts](apps/web/auth.ts) adds the
-Prisma-backed Credentials provider. [middleware.ts](apps/web/middleware.ts) matches only
+session claims `id`/`role`/`batchId`/`isGuest`) and [auth.ts](apps/web/auth.ts) adds the
+Prisma-backed Credentials providers. [middleware.ts](apps/web/middleware.ts) matches only
 `/`, `/login`, `/signup`, `/admin/:path*`, `/api/problems/*` — **`/api/sessions/*` and
 `/api/admin/*` are guarded inside the route handlers**, which also check that the session
 belongs to the caller (writing into someone else's session would let one learner forge
 another's trace, which is the input grading replays). Keep both halves in sync when adding a
 claim.
+
+### Guest mode — the `/try` link
+`FEATURE_GUEST=true` opens **`/try`**: one hop mints a throwaway account and lands the
+visitor in email-triage with no signup. Built for showing the product to someone who will
+not make an account; off unless the deploy asks for it, so the cohort service is unchanged
+and 404s there.
+
+**A guest is a real user row, and that is the whole design.** Every guarded surface wants
+one thing — `auth()` for a `User.id`, then `Session.userId` ownership — so a guest that
+genuinely has both gets server-authoritative grading, resume and the report with no special
+cases anywhere else. The two cheaper shapes are both wrong: a *shared* guest account puts two
+visitors inside one attempt (`POST /api/sessions` reuses the attempt in progress per
+user+version, so each would see the other's canvas and verdicts), and a *no-row* ephemeral
+mode means reintroducing a local answer comparison, which is the `#eval-demo` failure —
+the browser holds no answers, so every option goes green.
+
+- **The pure half is [src/lib/guest.ts](apps/web/src/lib/guest.ts)** — the flag, the stored
+  address (`guest-<tag>@guest.judge.local`), `publicIdentity()` and `guestMayOpen()`. Shared
+  by the edge config, the provider and the routes so all three agree on who a guest is.
+- **The identity is display-only.** The row needs a unique address; the screen does not, so
+  the session claims carry `guest@gmail.com` / `Guest`. Rewritten in the session callback
+  rather than at each point of display — that is why the avatar, the account menu and the
+  report's greeting all read "Guest" with **no component changed**. Nothing authenticates or
+  authorises on those values.
+- **One case, enforced on the server** (`GUEST_PROBLEM_SLUG`): the catalogue query, the
+  single-problem route and session creation. No UI branch falls out of it — Home renders one
+  card because the list holds one item, and the Result screen offers no "next challenge"
+  because `nextProblem` is null. A button the browser does not draw is not a gate, which is
+  why session creation checks too.
+- **Sign out sends a guest to `/try`**, not to a login form they have no account for. The
+  only edit to an existing component.
+- **Guests are NOT excluded from `/admin`** — a deliberate call, not an oversight. Their
+  attempts count in the totals, the funnel and the per-case averages like anyone else's.
+  `User.isGuest` exists, so filtering them out later is one `WHERE` per aggregate.
+- **There is no rate limit.** Every visitor who clicks costs an account row, a grading call
+  and a journey's worth of voice bandwidth. Provisioning is one function, so a cap is a
+  later one-liner.
+- Covered by the `guest` check in `npm run smoke` (its own signed-out context — the rest of
+  the suite shares one signed-in one, which would hide the only thing it tests). The check
+  **skips rather than fails** when the server has the flag off.
 
 ### Screens — [apps/web/src/screens/](apps/web/src/screens/)
 - `HomeScreen` — challenge cards from `problemList`.
@@ -758,11 +846,39 @@ Built from scratch (not n8n's assets), on `reactflow` v11.
   `assignmentList`.
 - `NodePickerDrawer` — the node library drawer.
 
+### The LLM provider — not necessarily Anthropic
+Three features call a model (grading narrative, `problem:draft`, Ask-AI) and all three go
+through [packages/llm/client.ts](packages/llm/client.ts), which speaks the Anthropic
+Messages API at **whatever endpoint implements it**. OpenRouter is the one this was built
+for, and through it the model need not be Anthropic's either.
+
+- **`resolveEndpoint()` decides where requests go.** `ANTHROPIC_API_KEY` wins, so an
+  existing Anthropic deployment is untouched; `OPENROUTER_API_KEY` alone moves the whole app
+  over and brings its own base URL, because a key for one service and a URL for another is a
+  misconfiguration nobody picks on purpose.
+- **Gate on `llmConfigured()`, never on the env var.** Both routes used to read
+  `ANTHROPIC_API_KEY` themselves, which is why Ask Iris said "not configured" and the Result
+  screen dropped its written half on a deploy holding a perfectly good `OPENROUTER_API_KEY`.
+- **Model ids are env-driven** (`JUDGE_GRADING_MODEL`, `JUDGE_AUTHORING_MODEL`,
+  `JUDGE_ASKAI_MODEL`) because a gateway wants its own spelling —
+  `anthropic/claude-sonnet-5`, not `claude-sonnet-5`.
+- **`dialectFromEnv()` decides how much of the API to use**, and that is a property of the
+  **endpoint**, not of the model vendor: `extended` may send `thinking`,
+  `output_config.format` and `effort`; `basic` is messages-in, text-out and moves the JSON
+  Schema into the system prompt. Anthropic and OpenRouter hosts are `extended`, an unknown
+  gateway is assumed `basic`, and `JUDGE_LLM_DIALECT` overrides. The assumption runs that way
+  because a gateway that **accepts a schema and ignores it** fails as unparseable output at
+  the end of a wait the learner already sat through — which is also why `extractJson()`
+  refuses to trust the model's own framing and scans for the first balanced object.
+- **Grading runs at `effort: 'low'`.** It is the main latency lever, and the default (`high`)
+  is what used to leave the Result screen sitting on a loader to think hard about a short
+  piece of writing over an already-summarised trace.
+
 ### Ask-AI
 [app/api/ask-ai/route.ts](apps/web/app/api/ask-ai/route.ts) streams Claude on the cheap
 tier, scoped to problem/screen/phase/node. It is **deliberately unhelpful about answers** —
-asked "which node?", it teaches the concept and asks a guiding question. Intended. Without
-`ANTHROPIC_API_KEY` it returns 503 and the UI degrades gracefully.
+asked "which node?", it teaches the concept and asks a guiding question. Intended. With no
+LLM configured it returns 503 and the UI degrades gracefully.
 
 ### Voice — Iris speaks (ElevenLabs v3)
 **Read [.claude/skills/iris-voice/SKILL.md](.claude/skills/iris-voice/SKILL.md) before
@@ -811,12 +927,12 @@ The two rules that matter most, in case the skill is not loaded:
 Design: [docs/superpowers/specs/2026-07-30-voice-clip-pipeline-design.md](docs/superpowers/specs/2026-07-30-voice-clip-pipeline-design.md).
 Copy proposal and rationale: [docs/voice-copy-email-triage.md](docs/voice-copy-email-triage.md).
 
-**Coverage today: all five cases are narrated.** Each one's authored lines live in
+**Coverage today: all six cases are narrated.** Each one's authored lines live in
 `packages/problems/<slug>/voice.js` and are rendered into
 `packages/voice-scripts/<slug>.json` — every line the catalogue says can *ever* be spoken,
-authored plus generic: email-triage 533, ops-request-desk 533, low-stock-morning-post 543,
-expense-approvals 447, trial-signup-desk 365. A case with no table falls back to the generic
-phrase book until `voice:generate` runs for it.
+authored plus generic: low-stock-morning-post 543, email-triage 533, ops-request-desk 533,
+weather-commute-ping 513, expense-approvals 447, trial-signup-desk 365. A case with no table
+falls back to the generic phrase book until `voice:generate` runs for it.
 
 ### Legacy inside apps/web/src
 `nodes/*.jsx` (`ActionNode`, `ChatModelNode`, `ClassifyNode`, `ProcessNode`, `TriggerNode`,
@@ -960,8 +1076,9 @@ Railway builds from the root [Dockerfile](Dockerfile), so the service **Root Dir
 must be the repo root**. It runs `npm ci --include=dev` (lifecycle hooks run
 `prisma generate` and sync the dotLottie wasm into `public/`), builds `@judge/web`, and
 starts [scripts/start-production.sh](scripts/start-production.sh). Health check
-`/api/health` (returns `{status, db}`). Needs `DATABASE_URL`, `AUTH_SECRET` and
-`ANTHROPIC_API_KEY`; voice additionally needs `FEATURE_VOICE`, `ELEVENLABS_*` and (for the
+`/api/health` (returns `{status, db}`). Needs `DATABASE_URL`, `AUTH_SECRET` and one of
+`ANTHROPIC_API_KEY` / `OPENROUTER_API_KEY` (see *The LLM provider*); voice additionally
+needs `FEATURE_VOICE`, `ELEVENLABS_*` and (for the
 `s3` backend) `AUDIO_S3_*`. Env template: [.env.example](.env.example) — its *Pre-rendered
 voice clips* comments still describe the old content-addressed scheme; the live design is
 slug paths plus a manifest (see *Voice*). **The service deploys from `main`** — a push
