@@ -1115,7 +1115,15 @@ deployed, production asks for the previous names and gets 404s. That degrades to
 by design, but it looks exactly like a broken upload.
 
 **`start-production.sh` runs `prisma migrate deploy` before serving, and that is not
-optional.** A schema change and the code that needs it arrive in the same deploy, so they
+optional — but for a long time it was not running at all.** The Dockerfile's `CMD` names
+it; [railway.json](railway.json)'s `deploy.startCommand` **overrides `CMD`**, and it named
+`npm run start` directly, so every deploy went straight to serving and no migration was
+ever applied by the platform. Nobody noticed because the migrations that existed had been
+applied by hand. It surfaced on 2026-09-15: guest mode shipped, `/try` 500'd on
+`The column 'isGuest' does not exist in the current database`, and the container log began
+at `> @judge/web@0.1.0 start` with no `[start] applying database migrations…` line above it.
+`startCommand` now names the script. **That log line is the check** — if a deploy's log does
+not open with it, migrations are not running again. A schema change and the code that needs it arrive in the same deploy, so they
 have to be applied in the same step. A deploy without it shipped code needing a column the
 database lacked: every trace batch 500'd, the client retried every 2s taking a per-session
 lock each time, answer checking contended behind those failing transactions and timed out,
