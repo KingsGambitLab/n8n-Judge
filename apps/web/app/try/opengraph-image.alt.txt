@@ -1,0 +1,1 @@
+The n8n Judge build canvas: a Gmail trigger wired into an AI classify step, with a Gemini chat model attached underneath.
